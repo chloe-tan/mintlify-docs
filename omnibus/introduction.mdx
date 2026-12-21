@@ -1,0 +1,69 @@
+---
+title: "Introduction"
+sidebarTitle: "Introduction"
+description: "Settle every user's deposit into one account you own, and get a signed webhook each time money moves."
+---
+
+## Overview
+
+With omnibus settlement, every deposit your users make through [Checkout](/checkout-sdk/introduction) settles into one account that you own, in one token on one chain. This account is your **omnibus account**.
+
+Fun does not keep your users' balances. Fun sends your backend a signed [webhook](/omnibus/webhooks) at each stage of a deposit, and each webhook carries your own id for the user. Your backend uses it to credit the right user in your own ledger.
+
+Use omnibus settlement when your app holds user balances in its own ledger instead of in a wallet per user.
+
+<Note>
+  The Fun team configures omnibus settlement for you. Self-serve setup in the Fun dashboard is not available yet. Send the items in [What you send Fun](#what-you-send-fun) through your shared channel with Fun.
+</Note>
+
+## How it works
+
+### Deposits
+
+1. Your app opens Checkout with your Fun API key and your own id for the user.
+2. The user pays with any supported token, chain or fiat method.
+3. Fun routes the payment and settles it into your omnibus account in your settlement token.
+4. Fun calls your webhook as the deposit moves through each stage.
+5. On `CONFIRMED`, your backend credits the user.
+
+```mermaid
+flowchart LR
+    U([User]) -->|1. Opens Checkout and pays| W[Checkout in your app]
+    W -->|2. Fun routes and settles| P[(Your omnibus account)]
+    P -.->|3. Signed webhook| B[Your backend]
+    B -->|4. Credits the user| U
+```
+
+### Withdrawals
+
+Withdrawals pay users out of the same omnibus account. Your backend decides that a withdrawal is allowed and asks Fun to pay it. Fun then reports each stage on the same webhook, with `transactionType` set to `WITHDRAWAL`.
+
+Fun enables withdrawals for each account separately, after deposits are live. Fun shares the withdrawal API reference with you when it enables them.
+
+## What you send Fun
+
+| Item | Details |
+| - | - |
+| Settlement asset | The chain and token every deposit settles into, for example USDC on Base. Fun confirms the assets available to you. |
+| Omnibus signer public key | The public half of a key pair you generate and keep. Fun creates your omnibus account from it. See [Generate your signer key](/omnibus/signer-key). |
+| Webhook URL | One HTTPS URL that receives every webhook. It must not contain a query string or a fragment, because Fun signs only the path. See [Webhooks](/omnibus/webhooks). |
+| Server IP addresses | Only for withdrawals. The public IP addresses your servers call the withdrawal API from. Send single IPv4 or IPv6 addresses, not CIDR ranges. Fun rejects withdrawal requests from any other address. |
+
+## What Fun sends you
+
+| Item | Details |
+| - | - |
+| API key | Your Fun API key. It is the same key the Checkout SDK uses. |
+| Shared HMAC secret | Fun signs every webhook with it, and you sign withdrawal requests with it. Keep it on your backend and never ship it in app code. |
+| Omnibus account address | The address of your omnibus account on the settlement chain, created from your signer public key. |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Generate your signer key" icon="key" href="/omnibus/signer-key">
+    Create the key pair that controls your omnibus account
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/omnibus/webhooks">
+    Receive, verify and acknowledge Fun's webhooks
+  </Card>
+</CardGroup>

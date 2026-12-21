@@ -1,0 +1,218 @@
+---
+title: "Webhooks"
+sidebarTitle: "Webhooks"
+description: "Receive, verify and acknowledge the webhooks Fun sends as money moves in and out of your omnibus account."
+---
+
+Fun sends a signed `POST` request with a JSON body to your webhook URL each time a deposit or a withdrawal changes status. Your endpoint verifies the signature, updates the right user's balance, and returns an acknowledgement.
+
+Your endpoint must do three things:
+
+- **Verify the signature**, so you know the request came from Fun.
+- **Handle repeats safely.** The same event can arrive more than once, and it must never credit or debit a user twice.
+- **Reply within 10 seconds** with the [acknowledgement](#acknowledge-the-webhook) below.
+
+## Statuses
+
+Each webhook reports one status in `transactionStatus`. `transactionType` is `DEPOSIT` or `WITHDRAWAL`, and the body has the same shape for both.
+
+| Status | Deposit | Withdrawal |
+| - | - | - |
+| `SUBMITTED` | The user's funds arrived and are waiting to settle. | The funds left your omnibus account and the payout is queued. |
+| `CONFIRMING` | Fun started moving the funds to your omnibus account. | Fun started the payout to the user. |
+| `CONFIRMED` | The funds settled in your omnibus account. Credit the user. | The user has been paid. |
+| `FAILED` | This attempt did not settle. Do not credit the user. | This payout attempt did not complete. Do not treat it as paid. |
+| `BLOCKED` | The funds arrived but were flagged for a compliance risk. Do not credit the user. | Not used. |
+
+Three rules follow from these statuses:
+
+- **Credit only on `CONFIRMED`.** No other status means the funds are in your omnibus account.
+- **`FAILED` is not final.** Fun retries a failed attempt automatically, and the retry reuses the same `txId`. A `CONFIRMED` webhook can arrive after a `FAILED` one. Do not send a withdrawal again after `FAILED`, because Fun is already retrying it and a second request would pay the user twice. If a transaction stays at `FAILED`, contact Fun.
+- **Statuses can be skipped.** `CONFIRMED` can arrive without a `CONFIRMING` before it.
+
+<Note>
+  Fun does not send `BLOCKED` yet. Treat it as a status that does not credit the user, so your endpoint is ready when Fun starts sending it.
+</Note>
+
+## Request body
+
+This example is a confirmed deposit. The user paid 100 USDC on Solana, and 99.50 USDC settled on Base.
+
+```json
+{
+  "txId": "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW",
+  "metadata": { "userId": "user-48213" },
+  "transactionType": "DEPOSIT",
+  "transactionStatus": "CONFIRMED",
+  "transactionHash": "0x4e3a3754410177e6937ef1f84bba26c87fda1e9b7d3a0bafb47bcb6a6d1a4c5a",
+  "fromChainId": "1151111081099710",
+  "fromTokenAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "fromAmountBaseUnit": "100000000",
+  "toChainId": "8453",
+  "toTokenAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "toAmountBaseUnit": "99500000",
+  "toAmountCents": 9950,
+  "timestamp": "2026-12-01T14:32:18Z",
+  "webhookTimestamp": "2026-12-01T14:32:25Z",
+  "transactionCosts": {
+    "funFees": { "amountTokenBaseUnit": "498929" },
+    "priceImpact": { "amountTokenBaseUnit": "0" },
+    "gas": { "amountTokenBaseUnit": "1071" }
+  }
+}
+```
+
+<ResponseField name="txId" type="string" required>
+  The id of the transaction. It is the same on every webhook for one deposit or one withdrawal, so use it to group and de-duplicate webhooks. For a deposit it is the hash of the user's deposit transaction. For a withdrawal it is the hash of the transaction that moved the funds out of your omnibus account.
+</ResponseField>
+
+<ResponseField name="metadata.userId" type="string" required>
+  Your own id for the user, returned unchanged. For a deposit, it is the id your app gave Fun when the deposit started. For a withdrawal, it is the `userId` in your withdrawal request. It is 1 to 128 characters. Treat it as an opaque string.
+</ResponseField>
+
+<ResponseField name="transactionType" type="string" required>
+  `DEPOSIT` or `WITHDRAWAL`.
+</ResponseField>
+
+<ResponseField name="transactionStatus" type="string" required>
+  One of the [statuses](#statuses) above.
+</ResponseField>
+
+<ResponseField name="transactionHash" type="string" required>
+  The on-chain transaction for this stage, so it differs between webhooks of one `txId`. For a deposit it is the deposit transaction on `SUBMITTED`, the bridging transaction on `CONFIRMING`, and the settlement transaction on `CONFIRMED`. For a confirmed withdrawal it is the payout transaction.
+</ResponseField>
+
+<ResponseField name="fromChainId" type="string" required>
+  The chain the funds came from. See [Chains](/overview/chains) for chain ids.
+</ResponseField>
+
+<ResponseField name="fromTokenAddress" type="string" required>
+  The token the funds came from.
+</ResponseField>
+
+<ResponseField name="fromAmountBaseUnit" type="string" required>
+  The source amount in the token's smallest unit, as an integer string.
+</ResponseField>
+
+<ResponseField name="toChainId" type="string">
+  The chain the funds settle on.
+</ResponseField>
+
+<ResponseField name="toTokenAddress" type="string">
+  The token the funds settle in.
+</ResponseField>
+
+<ResponseField name="toAmountBaseUnit" type="string">
+  The settled amount in the token's smallest unit, after costs. It is final only on `CONFIRMED`.
+</ResponseField>
+
+<ResponseField name="toAmountCents" type="integer">
+  The settled amount in cents of the settlement currency, for example US cents for USDC. Fun rounds it down to the cent. For a deposit, this is the net amount to credit. Fun sends it only on `CONFIRMED`.
+</ResponseField>
+
+<ResponseField name="timestamp" type="string" required>
+  When the transaction reached this status, in ISO 8601 format.
+</ResponseField>
+
+<ResponseField name="webhookTimestamp" type="string" required>
+  When Fun built this webhook, in ISO 8601 format.
+</ResponseField>
+
+<ResponseField name="transactionCosts" type="object">
+  What the transaction cost, split into `funFees`, `priceImpact` and `gas`. Each holds `amountTokenBaseUnit`, an amount in the settlement token's smallest unit. Fun sends it only on `CONFIRMED`.
+</ResponseField>
+
+Fun can add optional fields to the body over time. Ignore fields you do not recognize.
+
+## Verify the signature
+
+Fun signs each request with the shared HMAC secret from your setup. Each request carries these headers:
+
+| Header | Value |
+| - | - |
+| `X-Timestamp` | The time Fun signed the request, as Unix time in milliseconds. Reject the request if it is more than 30 seconds from your clock. |
+| `X-Nonce` | A random 32-character hex value that Fun uses once. Reject a nonce you have seen in the last 5 minutes. |
+| `X-Idempotency-Key` | `{txId}:{transactionStatus}`. It stays the same when Fun retries a delivery. |
+| `X-Signature` | The HMAC-SHA256 of the canonical string below, as hex. |
+
+Fun builds the canonical string from five parts, joined by colons:
+
+```text
+{METHOD}:{path}:{X-Timestamp}:{X-Nonce}:{sha256_hex(raw body)}
+```
+
+For example:
+
+```text
+POST:/api/fun/webhook:1796136745000:9f2c41d07ab35e6688c1f0a94d2b73e1:3b7a…0d
+```
+
+- `METHOD` is `POST`.
+- `path` is the path of your webhook URL, without the host. If a proxy rewrites the path before the request reaches your code, use the path from the URL you gave Fun.
+- Hash the raw request bytes. A body that you parsed and serialized again can differ from what Fun signed.
+- Compare signatures in constant time.
+
+This Node.js function verifies one request:
+
+```javascript verify-fun-webhook.mjs
+import crypto from "node:crypto"
+
+const MAX_SKEW_MS = 30_000
+
+// `rawBody` is the request body exactly as received (a Buffer or string),
+// before any JSON parsing. `headers` uses lowercase names, as Node.js does.
+export function verifyFunWebhook({ method, path, headers, rawBody, secret }) {
+  const timestamp = headers["x-timestamp"]
+  const nonce = headers["x-nonce"]
+  const signature = headers["x-signature"]
+  if (!timestamp || !nonce || !signature) return false
+
+  const skewMs = Math.abs(Date.now() - Number(timestamp))
+  if (!(skewMs <= MAX_SKEW_MS)) return false
+
+  const bodyHash = crypto.createHash("sha256").update(rawBody).digest("hex")
+  const canonical = `${method}:${path}:${timestamp}:${nonce}:${bodyHash}`
+  const expected = crypto.createHmac("sha256", secret).update(canonical).digest()
+
+  const received = Buffer.from(signature, "hex")
+  return received.length === expected.length && crypto.timingSafeEqual(received, expected)
+}
+```
+
+After the signature passes, check that you have not seen the `X-Nonce` in the last 5 minutes, then store it.
+
+## Acknowledge the webhook
+
+Reply with a `2xx` status and this JSON body. Send only these fields. Fun treats a body with other fields as a failed delivery.
+
+```json
+{
+  "received": true,
+  "txId": "evt_01JG2M8Q4T",
+  "receivedAt": "2026-12-01T14:32:25Z",
+  "duplicate": false
+}
+```
+
+<ResponseField name="received" type="boolean" required>
+  `true` when you accepted the webhook.
+</ResponseField>
+
+<ResponseField name="txId" type="string" required>
+  Your own id for the webhook you received. Fun does not interpret it.
+</ResponseField>
+
+<ResponseField name="receivedAt" type="string" required>
+  When you received the webhook, in ISO 8601 format with a time zone, for example `2026-12-01T14:32:25Z`.
+</ResponseField>
+
+<ResponseField name="duplicate" type="boolean">
+  `true` when you had already processed this `X-Idempotency-Key`.
+</ResponseField>
+
+## Delivery and retries
+
+- **Fun retries failed deliveries.** If a delivery fails with a network error, a timeout or a `5xx` response, Fun retries it a few times within seconds. Each retry has a new timestamp, nonce and signature, and the same `X-Idempotency-Key`.
+- **De-duplicate on `X-Idempotency-Key`.** If you already processed the key, do not change the balance again. Return the acknowledgement with `"duplicate": true`.
+- **Fun does not retry a `4xx` response** or an acknowledgement in a different shape. Fun treats both as permanent failures.
+- **Do not rely on webhooks alone.** Retries last only seconds, so an outage on your side can miss a webhook. Reconcile against your omnibus account on the settlement chain, and ask Fun to resend anything you missed.

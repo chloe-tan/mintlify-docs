@@ -1,0 +1,74 @@
+---
+title: "Generate your signer key"
+sidebarTitle: "Signer key"
+description: "Create the key pair that controls your omnibus account, and send Fun the public key."
+---
+
+Fun creates your omnibus account from a public key that you provide. You generate the key pair on your own machine, keep the private key, and send Fun only the public key.
+
+The private key controls the omnibus account. It authorizes transactions out of the account, such as withdrawals and your own internal transfers.
+
+<Warning>
+  Never send the private key to Fun, and never paste it into email or chat. Fun does not need it and will never ask for it.
+</Warning>
+
+## Before you start
+
+You need Node.js 18 or newer.
+
+## Generate the key pair
+
+<Steps>
+  <Step title="Install the library">
+    ```bash
+    npm install @turnkey/crypto
+    ```
+  </Step>
+
+  <Step title="Create the script">
+    Save this file as `generate-key.mjs`:
+
+    ```javascript generate-key.mjs
+    import { writeFileSync } from "node:fs"
+    import { generateP256KeyPair } from "@turnkey/crypto"
+
+    const { privateKey, publicKey } = generateP256KeyPair()
+
+    // Owner-only permissions. This file is temporary: move the value into your
+    // secret manager, then delete it.
+    writeFileSync("private-key.txt", privateKey + "\n", { mode: 0o600 })
+
+    console.log("\nPublic key (send this to Fun):\n" + publicKey + "\n")
+    console.log("Private key written to private-key.txt\n")
+    ```
+  </Step>
+
+  <Step title="Run it">
+    ```bash
+    node generate-key.mjs
+    ```
+
+    The script prints your public key and writes the private key to `private-key.txt`:
+
+    ```text
+    Public key (send this to Fun):
+    03995fdec6edcfed0d0b295def73394643b01156326cd009e2995ace43b085667a
+
+    Private key written to private-key.txt
+    ```
+  </Step>
+
+  <Step title="Send Fun the public key">
+    The public key is 66 hex characters and starts with `02` or `03`. It is safe to share. Send it to Fun through your shared channel.
+  </Step>
+
+  <Step title="Store the private key">
+    Move the private key into your secret manager, then delete `private-key.txt`.
+
+    Make sure more than one person on your team can reach the key. If only one laptop holds it and that laptop is lost, you lose access to the omnibus account.
+  </Step>
+</Steps>
+
+## What happens next
+
+Fun creates your omnibus account from the public key and sends you its address on the settlement chain. Next, set up your [webhook endpoint](/omnibus/webhooks).
