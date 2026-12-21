@@ -16,6 +16,14 @@
           "index",
           "quickstart"
         ]
+      },
+      {
+        "group": "Omnibus settlement",
+        "pages": [
+          "omnibus/introduction",
+          "omnibus/signer-key",
+          "omnibus/webhooks"
+        ]
       }
     ],
     "global": {
